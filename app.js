@@ -16,17 +16,17 @@ if (teacher && !/^[a-f0-9]{32}$/.test(room)) {
   save('technoda-teacher-room', room);
 }
 if (!/^[a-f0-9]{32}$/.test(room)) room = '';
-const stateKey = 'technoda-map-v2-' + (room || 'practice');
+const stateKey = 'technoda-noa-v3-' + (room || 'practice');
 const state = stored(stateKey, { team: randomId(), step: 0 });
-const teams = stored('technoda-map-counts-' + room, {});
+const teams = stored('technoda-noa-counts-' + room, {});
 const lastStep = 4;
 const stage = n => Math.max(0, n - 1);
 let connected = false;
 let client;
-const topic = 'technoda/pain-map-v2/' + room;
+const topic = 'technoda/noa-map-v3/' + room;
 function sendProgress() {
   if (teacher || !state.step || !connected) return;
-  const msg = new Paho.Message(JSON.stringify({ team: state.team, step: state.step }));
+  const msg = new Paho.Message(JSON.stringify({ team: state.team, step: state.step, share: !!state.share }));
   msg.destinationName = topic;
   client.send(msg);
 }
@@ -41,10 +41,11 @@ function connect() {
   client.onConnectionLost = retry;
   client.onMessageArrived = message => {
     try {
-      const { team, step } = JSON.parse(message.payloadString);
+      const { team, step, share } = JSON.parse(message.payloadString);
       if (!/^[a-f0-9]{32}$/.test(team) || !Number.isInteger(step) || step < 1 || step > lastStep) return;
       teams[team] = Math.max(teams[team] || 0, step);
-      save('technoda-map-counts-' + room, teams);
+      save('technoda-noa-counts-' + room, teams);
+      if (share === true && step === lastStep) { shared[team] = true; save(shareKey,shared); showShared(); }
       updateCounts();
     } catch {}
   };
@@ -62,92 +63,102 @@ function updateCounts() {
     if (el) el.textContent = v;
   });
 }
-function dashboard() {
-  const url = new URL(location.href);
-  url.search = '?room=' + room;
-  const qr = qrcode(0, 'M');
-  qr.addData(url.href);
-  qr.make();
-  app.innerHTML = '<section class="panel"><small>מסך המורה · הקרנה בכיתה</small><h1>מפת הכאב</h1><p>הקרינו את הקוד. בכל זוג, תלמיד אחד קורא את הדיווח והשני מסמן במפה. מתחלפים בכל סבב.</p><div class="qr">' + qr.createSvgTag({scalable:true, margin:16}) + '</div><p><a id="join">פתיחת הקישור לזוגות</a></p><p id="network"></p><div class="counts">' + ['זוגות הצטרפו','מיפו לפני הטיפול','מיפו אחרי הטיפול','השלימו את המעקב'].map((s,i)=>'<div><b id="count'+i+'">0</b>'+s+'</div>').join('') + '</div></section><button id="fresh" class="alt">פתיחת חדר לכיתה חדשה</button>';
-  document.querySelector('#join').href = url.href;
-  document.querySelector('#fresh').onclick = () => {
-    if (confirm('ליצור קוד סריקה חדש לכיתה הבאה?')) {
-      save('technoda-teacher-room', randomId());
-      location.reload();
-    }
-  };
-  updateCounts();
-  networkStatus();
-}
-const regions = [
-  ['ראש', 'M80 16a21 21 0 1 0 .01 0'],
-  ['ידיים', 'M54 73Q41 73 37 88L21 137Q18 147 26 149Q32 151 36 142L54 102ZM106 73Q119 73 123 88L139 137Q142 147 134 149Q128 151 124 142L106 102Z'],
-  ['בטן תחתונה', 'M56 117Q80 121 104 117L106 141Q81 153 54 141Z'],
-  ['רגליים', 'M54 145Q65 148 78 150L72 228Q71 237 62 236Q55 236 56 226ZM82 150Q95 148 106 145L104 226Q105 236 98 236Q89 237 88 228Z']
+const shareKey='technoda-shared-'+room;
+const shared=stored(shareKey,{});
+const questions=[
+  ['איפה את מרגישה את זה?','בבטן התחתונה. גם לפני האפידורל הכאב היה שם.'],
+  ['איך זה מרגיש עכשיו?','אני עדיין מרגישה כאב בבטן התחתונה, וגם לחץ.'],
+  ['ומה הרגשת קודם?','לפני האפידורל הרגשתי כאב בבטן התחתונה. הייתי נותנת לו שמונה מתוך עשר.']
 ];
-const palette = ['#dae4e1','#447bac','#c48b12','#ad3858'];
-const labels = ['ללא דיווח','תחושה רגילה','לחץ','כאב'];
-const rounds = [
-  {title:'לפני שיכוך הכאב',quote:'כואב לי בבטן התחתונה. בסולם מאפס עד עשר אני בוחרת שמונה. הידיים מרגישות כרגיל.',values:[0,1,3,0],pain:8},
-  {title:'אחרי האפידורל',quote:'בבטן התחתונה אני מרגישה בעיקר לחץ. אם קודם הכאב היה שמונה, עכשיו הוא שלוש. הידיים עדיין מרגישות כרגיל.',values:[0,1,2,0],pain:3},
-  {title:'דיווח נוסף',quote:'בבטן התחתונה נשאר קצת לחץ. לכאב אני נותנת שתיים. ברגליים התחושה רגילה.',values:[0,0,2,1],pain:2}
-];
-let brush=3;
-function body(values, interactive) {
-  return '<svg viewBox="0 0 160 248" class="bodymap" aria-label="מפת דיווחי המטופלת"><path fill="#dae4e1" d="M70 59h20l3 9 17 6-5 42q-25 5-50 0l-5-42 17-6z"/>'+regions.map(([name,path],i)=>'<path d="'+path+'" fill="'+palette[values[i]]+'" '+(interactive?'data-zone="'+i+'" tabindex="0" role="button"':'')+' aria-label="'+name+' — '+labels[values[i]]+'"><title>'+name+' — '+labels[values[i]]+'</title></path>').join('')+'</svg>';
+const names=['ראש','ידיים','בטן תחתונה','רגליים'];
+const layers=['כאב','לחץ'];
+const moments=['לפני האפידורל','אחרי האפידורל'];
+const emptyMap=()=>[0,0,0,0];
+const correct=[[0,0,1,0],[0,0,3,0]];
+const fresh=()=>({team:randomId(),step:0,asked:[],answers:[emptyMap(),emptyMap()],score:null,share:false});
+if (!Array.isArray(state.answers)) Object.assign(state,fresh());
+const persist=()=>save(stateKey,state);
+let lastQuestion=-1,period=0,brush=1,comparison=1;
+function go(step){state.step=step;persist();render();sendProgress();window.scrollTo(0,0);app.focus({preventScroll:true});}
+function bind(id,fn){document.getElementById(id).onclick=fn;}
+function speak(text){
+  if(!window.speechSynthesis)return;
+  speechSynthesis.cancel();
+  const voice=speechSynthesis.getVoices().find(v=>v.lang.startsWith('he'));
+  if(!voice)return;
+  const u=new SpeechSynthesisUtterance(text);u.voice=voice;u.lang='he-IL';speechSynthesis.speak(u);
 }
-function btn(id, fn) {document.getElementById(id).onclick=fn;}
-function advance() {
-  window.speechSynthesis?.cancel();
-  state.step++; delete state.draft;
-  save(stateKey,state);render();sendProgress();app.focus();
+const nav=()=>'<nav aria-label="שלבי המשחק">'+['סרגל הכאב','השיחה עם נועה','מפת התחושות','לפני ואחרי'].map((s,i)=>'<span class="'+(i+1===state.step?'current':i+1<state.step?'done':'')+'">'+s+'</span>').join('')+'</nav>';
+const button=(id,label)=>'<button class="primary" id="'+id+'">'+label+' ←</button>';
+function portrait(){return '<img class="portrait" src="assets/noa.webp" alt="נועה יושבת בכורסה ומדברת עם הצוות">';}
+function intro(){
+ app.innerHTML='<section class="hero"><div class="heroCopy"><p class="kicker">משחק חקירה בזוגות</p><h1>המפה החסרה<br><em>של נועה</em></h1><p>״עכשיו הכאב שלי הוא שלוש.״</p><p>המספר הוא רק ההתחלה. שאלו את נועה מה היא מרגישה והרכיבו את מפת התחושות שלה.</p>'+button('start','נכיר את נועה')+'<small>כ־6 דקות · מכשיר אחד לזוג</small></div>'+portrait()+'</section>';
+ bind('start',()=>go(1));
 }
-function render() {
-  if (!state.step) {
-    app.innerHTML='<section class="cover"><div><small>רפואה בכירים · משחק לזוגות</small><h1>מפת הכאב</h1><p>נועה מדווחת מה היא מרגישה. האם תצליחו להפוך את המילים שלה למפה שאפשר לקרוא במבט אחד?</p><button id="go">נכנסים לחדר המעקב ←</button></div>'+body([0,1,2,0],false)+'</section><p>שלושה דיווחים מאותה מטופלת דמיונית. בכל סבב מתחלפים בתפקידים בין קריאת הדיווח לצביעת המפה.</p>';
-    btn('go',advance);return;
-  }
-  if(state.step>3) {
-    app.innerHTML='<section class="panel"><small>המעקב הושלם</small><h1>הסיפור של נועה בשלוש מפות</h1><div class="history">'+rounds.map(r=>'<article><b>'+r.title+'</b>'+body(r.values,false)+'<strong>כאב '+r.pain+' מתוך 10</strong></article>').join('')+'</div><p>נועה דיווחה על ירידה בכאב מ־8 ל־3 ואז ל־2. היא עדיין הרגישה לחץ בבטן התחתונה. האזורים האפורים מציינים מידע שלא נמסר באותו דיווח.</p><p><b>אתגר לזוג:</b> אחד מכם יתאר את השינוי בעזרת המספרים. השני יסביר מה המפה מוסיפה למספר.</p><button id="again">לשחק שוב</button></section>';
-    btn('again',()=>{state.step=0;save(stateKey,state);render()});return;
-  }
-  const r=rounds[state.step-1];
-  const d=state.draft ||= {values:[0,0,0,0],pain:null};
-  app.innerHTML='<section class="panel"><small>סבב '+state.step+' מתוך 3</small><h2>'+r.title+'</h2><blockquote>״'+r.quote+'״</blockquote><div id="voice"></div><div class="station"><div id="map"></div><div><h3>צבעו לפי הדיווח</h3><p>בחרו תחושה וגעו באזור הגוף. השאירו באפור אזור שנועה לא הזכירה.</p><div class="paints"></div><div id="zones" aria-label="בחירת אזור לפי שם"></div><label for="pain"><b>כמה כואב לנועה?</b></label> <select id="pain"><option value="">בחרו מספר</option>'+Array.from({length:11},(_,i)=>'<option>'+i+'</option>').join('')+'</select></div></div><p role="status" id="msg"></p><button id="check">בדיקת המפה</button></section>';
-  const paints=document.querySelector('.paints');
-  function draw() {
-    document.getElementById('map').innerHTML=body(d.values,true);
-    document.querySelectorAll('[data-zone]').forEach(el=>{
-      const apply=()=>paint(Number(el.dataset.zone));
-      el.onclick=apply;el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();apply();document.querySelector('[data-zone="'+el.dataset.zone+'"]').focus();}};
-    });
-    [...document.querySelector('#zones').children].forEach((b,i)=>{b.textContent=regions[i][0]+' · '+labels[d.values[i]];});
-  }
-  function paint(i){d.values[i]=brush;save(stateKey,state);draw();document.querySelector('#msg').textContent=regions[i][0]+' סומן: '+labels[brush];}
-  labels.forEach((label,i)=>{
-    const b=document.createElement('button');b.className='swatch';b.style.setProperty('--ink',palette[i]);b.textContent=label;paints.append(b);
-    const select=()=>[...paints.children].forEach((el,j)=>el.setAttribute('aria-pressed',String(j===brush)));
-    b.onclick=()=>{brush=i;select()};select();
-  });
-  regions.forEach((_,i)=>{const b=document.createElement('button');b.className='zone';b.onclick=()=>paint(i);document.querySelector('#zones').append(b)});
-  draw();
-  const pain=document.querySelector('#pain');pain.value=d.pain??'';
-  pain.onchange=()=>{d.pain=pain.value===''?null:Number(pain.value);save(stateKey,state)};
-  if(window.speechSynthesis){
-    const b=document.createElement('button');b.className='alt';b.textContent='▶ הקראת הדיווח';document.querySelector('#voice').append(b);
-    b.onclick=()=>{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(r.quote);u.lang='he-IL';u.onerror=()=>{if(document.body.contains(b))document.querySelector('#msg').textContent='הדיווח זמין לקריאה מעל המפה.'};speechSynthesis.speak(u)};
-  }
-  btn('check',()=>{
-    const i=d.values.findIndex((v,j)=>v!==r.values[j]);
-    const msg=document.querySelector('#msg');
-    if(i>=0){msg.textContent=r.values[i]===0?'חזרו לדיווח. האם נועה הזכירה את האזור ״'+regions[i][0]+'״?':'בדקו שוב את התחושה שסימנתם באזור ״'+regions[i][0]+'״.';return;}
-    if(d.pain!==r.pain){msg.textContent='המפה מדויקת! חזרו לדיווח ובדקו איזה מספר נועה בחרה הפעם.';return;}
-    msg.textContent='פענחתם את הדיווח! החליפו תפקידים לפני שממשיכים.';const b=document.querySelector('#check');b.textContent=state.step===3?'להשוואת המפות ←':'לדיווח הבא ←';b.onclick=advance;
-    document.querySelectorAll('.station button,.station select').forEach(el=>el.disabled=true);
-    document.querySelector('#map').innerHTML=body(d.values,false);
-  });
+function scale(){
+ app.innerHTML=nav()+'<section class="split"><div class="photo">'+portrait()+'</div><div class="paper"><p class="kicker">הדיווח הראשון</p><h2>כמה כואב לנועה?</h2><blockquote>״עכשיו, אחרי האפידורל, הכאב שלי הוא שלוש מתוך עשר.״</blockquote><label for="score">הזיזו את הסמן למספר שנועה בחרה.</label><div class="meter"><output id="number">'+(state.score??0)+'</output><span>מתוך 10</span></div><input id="score" type="range" dir="ltr" min="0" max="10" value="'+(state.score??0)+'"><div class="ends"><span>0 · אין כאב</span><span>10 · כאב מרבי</span></div><p role="status" id="msg"></p>'+button('check','להמשך השיחה')+'</div></section>';
+ const range=document.getElementById('score');range.oninput=()=>{state.score=Number(range.value);document.getElementById('number').value=range.value;persist()};
+ bind('check',()=>{if(Number(range.value)===3){go(2)}else document.getElementById('msg').textContent='הקשיבו למספר שנועה בחרה בדיווח שלה.'});
 }
+function interview(){
+ app.innerHTML=nav()+'<section class="split"><div class="photo">'+portrait()+'</div><div class="paper"><p class="kicker">שיחה עם נועה</p><h2>מה תרצו לשאול?</h2><p>בחרו שאלה והחליפו תפקידים בקריאה. אפשר לחזור לתשובה שכבר גיליתם.</p><div class="questionList">'+questions.map(([q],i)=>'<button data-q="'+i+'">'+q+'<b>'+(state.asked.includes(i)?'✓':'＋')+'</b></button>').join('')+'</div><blockquote role="status">'+(lastQuestion<0?'״מה תרצו לדעת על התחושה שלי?״':'״'+questions[lastQuestion][1]+'״')+'</blockquote><small>'+state.asked.length+' מתוך 3 תשובות התגלו</small>'+(state.asked.length===3?button('mapping','למפת הגוף'):'')+'</div></section>';
+ document.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>{lastQuestion=Number(b.dataset.q);if(!state.asked.includes(lastQuestion))state.asked.push(lastQuestion);persist();interview();document.querySelector('[data-q="'+lastQuestion+'"]').focus({preventScroll:true});speak(questions[lastQuestion][1]);});
+ if(state.asked.length===3)bind('mapping',()=>go(3));
+}
+// Symbols are rendered separately so both can occupy one body region.
+function symbols(v,x,y){
+ return '<g transform="translate('+x+' '+y+')" pointer-events="none">'+(v&2?'<circle r="21" fill="none" stroke="#007b81" stroke-width="3.5"/><circle r="16" fill="none" stroke="#007b81" stroke-width="2"/>':'')+(v&1?'<circle r="11" fill="#c84c47"/><path d="M1 -7L-4 1h4l-1 6 6-9H1Z" fill="white"/>':'')+'</g>';
+}
+const points=[[155,48],[88,166],[155,159],[138,250]];
+function mapSvg(data,editable){
+ const marks=points.map(([x,y],i)=>'<g '+(editable?'data-area="'+i+'" tabindex="0" role="button"':'role="img"')+' aria-label="'+names[i]+' · '+describe(data[i])+'"><circle cx="'+x+'" cy="'+y+'" r="23" fill="transparent"/><circle cx="'+x+'" cy="'+y+'" r="9" fill="#fff" stroke="#96aaa9" stroke-width="2"/>'+symbols(data[i],x,y)+'</g>').join('');
+ return '<svg class="figure" viewBox="0 0 308 316" aria-label="מפת גוף מלפנים"><defs><pattern id="dots" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".9" fill="#bfceca"/></pattern><linearGradient id="bodytone"><stop stop-color="#c6d4d1"/><stop offset=".52" stop-color="#e6ece8"/><stop offset="1" stop-color="#bbc9c6"/></linearGradient></defs><rect width="308" height="316" rx="20" fill="url(#dots)"/><ellipse cx="154" cy="299" rx="51" ry="5" fill="#ced9d4"/><g fill="url(#bodytone)" stroke="#829b97" stroke-width="1.7" stroke-linejoin="round"><path d="M142 68v12q-5 5-20 9-11 2-16 16l-13 43-14 37q-3 9 3 11 6 2 10-5l18-37 15-34q7 17 3 35-6 24-3 44l5 42 2 48q0 8 9 7 7 0 7-9l5-46 2-37 3 38 4 45q0 9 8 9 8 0 8-9l2-48 5-44q2-22-5-43-3-17 3-34l15 34 17 36q4 8 10 6 7-2 3-12l-14-37-13-43q-4-12-15-16-16-4-20-9v-12Z"/><path d="M133 48q-2-26 21-27 24 0 23 25-1 19-12 29-10 8-20-1-11-11-12-26Z"/></g><path d="M138 98q17 10 34 0M135 177q20 8 39 0" fill="none" stroke="#aac0b9" stroke-width="2"/>'+marks+'</svg>';
+}
+function describe(v){return ['אין דיווח','כאב','לחץ','כאב ולחץ'][v];}
+function legend(){return '<div class="legend"><span><i class="hot">ϟ</i> כאב</span><span><i class="ring"></i> לחץ</span><span><i class="unknown"></i> אין דיווח</span></div>';}
+function tabs(){return '<div class="tabs">'+moments.map((m,i)=>'<button data-period="'+i+'" aria-pressed="'+(period===i)+'">'+m+'</button>').join('')+'</div>';}
+function mapping(){
+ const data=state.answers[period];
+ app.innerHTML=nav()+'<section class="paper"><h2>מרכיבים את מפת התחושות</h2><p>בכל מפה בחרו תחושה ואז אזור. לחיצה חוזרת מסירה סימון. אפשר להוסיף כאב ולחץ לאותו אזור.</p>'+tabs()+'<div class="workspace"><div class="drawing"><div class="brushes">'+layers.map((s,i)=>'<button data-brush="'+(i+1)+'" aria-pressed="'+(brush===i+1)+'"><i class="'+(i?'ring':'hot')+'">'+(i?'':'ϟ')+'</i>'+s+'</button>').join('')+'</div><div id="figure">'+mapSvg(data,true)+'</div></div><div class="notes"><p class="kicker">מתוך השיחה</p><blockquote>'+(period?'״בבטן התחתונה אני עדיין מרגישה כאב, וגם לחץ.״':'״לפני האפידורל הרגשתי כאב בבטן התחתונה.״')+'</blockquote><h3>סימון לפי שם האזור</h3><div class="zones">'+names.map((n,i)=>'<button data-name="'+i+'">'+n+'<small>'+describe(data[i])+'</small></button>').join('')+'</div>'+legend()+'</div></div><p id="msg" role="status"></p>'+button('checkmap',period?'להשוואת המפות':'למפה שאחרי האפידורל')+'</section>';
+ document.querySelectorAll('[data-period]').forEach(b=>b.onclick=()=>{period=Number(b.dataset.period);mapping()});
+ document.querySelectorAll('[data-brush]').forEach(b=>b.onclick=()=>{brush=Number(b.dataset.brush);mapping();document.querySelector('[data-brush="'+brush+'"]').focus({preventScroll:true})});
+ const paint=(i,attr)=>{data[i]^=brush;persist();mapping();document.querySelector('['+attr+'="'+i+'"]').focus({preventScroll:true});document.getElementById('msg').textContent=names[i]+' · '+describe(data[i]);};
+ document.querySelectorAll('[data-name]').forEach(b=>b.onclick=()=>paint(Number(b.dataset.name),'data-name'));
+ document.querySelectorAll('[data-area]').forEach(b=>{b.onclick=()=>paint(Number(b.dataset.area),'data-area');b.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();b.onclick()}}});
+ bind('checkmap',()=>{
+   for(const t of (period?[0,1]:[0])){
+    const i=state.answers[t].findIndex((v,j)=>v!==correct[t][j]);
+    if(i>=0){period=t;mapping();document.getElementById('msg').textContent='בדקו שוב את האזור ״'+names[i]+'״ במפה של '+moments[t]+'. '+(i===2?'אילו תחושות נועה הזכירה?':'האם נועה מסרה עליו מידע?');return;}
+   }
+   if(!period){period=1;mapping();}else{go(4);}
+ });
+}
+function compare(data,projected=false){
+ const v=comparison;
+ app.innerHTML=(projected?'':nav())+'<section class="paper"><p class="kicker">'+(projected?'המפה להקרנה':'המפה הושלמה')+'</p><h2>מה השתנה אצל נועה?</h2><div class="workspace"><div class="drawing">'+mapSvg(data[v],false)+'</div><div class="notes"><label for="timeline">הזיזו את מחוון הזמן כדי להשוות</label><input type="range" id="timeline" min="0" max="1" value="'+v+'"><div class="tabs">'+moments.map((m,i)=>'<button data-time="'+i+'" aria-pressed="'+(i===v)+'">'+m+'</button>').join('')+'</div><div class="meter"><output>'+(v?3:8)+'</output><span>מתוך 10</span></div>'+legend()+'<blockquote>מה השתנה בעוצמת הכאב? מה נועה עדיין מרגישה? על אילו אזורים אין לנו מידע?</blockquote></div></div><div id="share"></div></section>';
+ const change=t=>{comparison=t;compare(data,projected);document.getElementById('timeline').focus({preventScroll:true})};
+ document.getElementById('timeline').oninput=e=>change(Number(e.target.value));
+ document.querySelectorAll('[data-time]').forEach(b=>b.onclick=()=>change(Number(b.dataset.time)));
+ const share=document.getElementById('share');
+ if(!projected){
+  share.innerHTML=(room?button('project',state.share?'שליחה חוזרת למורה':'שליחת המפה להקרנה'):'')+' <a href="?projection">פתיחת תצוגת הקרנה</a> · <button class="link" id="again">משחק חוזר</button><p role="status" id="sharemsg"></p>';
+  if(room)bind('project',()=>{state.share=true;persist();sendProgress();document.getElementById('sharemsg').textContent=connected?'בקשת ההקרנה נשלחה למסך המורה.':'ממתין לחיבור. אפשר לפתוח את תצוגת ההקרנה ישירות.';});
+  bind('again',()=>{const team=state.team;Object.assign(state,fresh(),{team});period=0;lastQuestion=-1;brush=1;go(0)});
+ }else if(teacher){share.innerHTML=button('back','חזרה לקוד הסריקה');bind('back',dashboard);}
+}
+function showShared(){
+ const area=document.getElementById('shared');if(!area)return;
+ area.replaceChildren();
+ Object.keys(shared).forEach((id,i)=>{const b=document.createElement('button');b.textContent='הקרנת מפת זוג '+(i+1);b.onclick=()=>compare(correct,true);area.append(b);});
+}
+function dashboard(){
+ const url=new URL(location.href);url.search='?room='+room;
+ const qr=qrcode(0,'M');qr.addData(url.href);qr.make();
+ app.innerHTML='<section class="paper"><p class="kicker">מסך המורה</p><h1>המפה החסרה של נועה</h1><div class="teachergrid"><div class="qr">'+qr.createSvgTag({scalable:true,margin:16})+'</div><div><h2>סרקו והצטרפו בזוגות</h2><p>מכשיר אחד לכל זוג. בסיום, זוג שיבחר לשלוח את המפה יופיע כאן להקרנה.</p><a id="join">קישור הצטרפות לזוגות</a><p id="network"></p></div></div><div class="counts">'+['זוגות התחילו','סימנו כאב','הגיעו למיפוי','השלימו מפה'].map((s,i)=>'<div><b id="count'+i+'">0</b>'+s+'</div>').join('')+'</div><div id="shared"></div><p><a href="?projection">פתיחת מפת הפענוח לדיון</a></p><button class="link" id="fresh">פתיחת חדר לכיתה חדשה</button></section>';
+ document.getElementById('join').href=url.href;bind('fresh',()=>{if(confirm('לפתוח חדר עם קוד סריקה חדש?')){save('technoda-teacher-room',randomId());location.reload();}});
+ networkStatus();updateCounts();showShared();
+}
+function render(){[intro,scale,interview,mapping,()=>compare(state.answers)][state.step]();}
 app.tabIndex=-1;
-if(teacher) dashboard();else render();
-connect();
-if(!teacher&&room)setInterval(sendProgress,8000);
+if(teacher)dashboard();else if(query.has('projection'))compare(correct,true);else render();
+connect();if(!teacher&&room)setInterval(sendProgress,8000);
