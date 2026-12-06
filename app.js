@@ -26,7 +26,7 @@ let client;
 const topic = 'technoda/noa-map-v3/' + room;
 function sendProgress() {
   if (teacher || !state.step || !connected) return;
-  const msg = new Paho.Message(JSON.stringify({ team: state.team, step: state.step, share: !!state.share }));
+  const msg = new Paho.Message(JSON.stringify({ team: state.team, step: state.unlocked, share: !!state.share }));
   msg.destinationName = topic;
   client.send(msg);
 }
@@ -75,11 +75,12 @@ const layers=['כאב','לחץ'];
 const moments=['לפני האפידורל','אחרי האפידורל'];
 const emptyMap=()=>[0,0,0,0];
 const correct=[[0,0,1,0],[0,0,3,0]];
-const fresh=()=>({team:randomId(),step:0,asked:[],answers:[emptyMap(),emptyMap()],score:null,share:false});
+const fresh=()=>({team:randomId(),step:0,unlocked:0,asked:[],answers:[emptyMap(),emptyMap()],score:null,share:false});
 if (!Array.isArray(state.answers)) Object.assign(state,fresh());
+state.unlocked ??= state.step;
 const persist=()=>save(stateKey,state);
-let lastQuestion=-1,period=0,brush=1,comparison=1;
-function go(step){replyAudio.pause();state.step=step;persist();render();sendProgress();window.scrollTo(0,0);app.focus({preventScroll:true});}
+let lastQuestion=state.asked.at(-1)??-1,period=0,brush=1,comparison=1;
+function go(step){replyAudio.pause();state.step=step;state.unlocked=Math.max(state.unlocked,step);persist();render();sendProgress();window.scrollTo(0,0);app.focus({preventScroll:true});}
 function bind(id,fn){document.getElementById(id).onclick=fn;}
 const replyAudio = new Audio();
 replyAudio.preload = 'none';
@@ -92,7 +93,21 @@ function playReply(index) {
     if (status) status.textContent = 'ההקלטה לא הופעלה. לחצו שוב על השאלה כדי לנסות שנית.';
   });
 }
-const nav=()=>'<nav aria-label="שלבי המשחק">'+['סרגל הכאב','השיחה עם נועה','מפת התחושות','לפני ואחרי'].map((s,i)=>'<span class="'+(i+1===state.step?'current':i+1<state.step?'done':'')+'">'+s+'</span>').join('')+'</nav>';
+function nav() {
+  const stages = ['סרגל הכאב','השיחה עם נועה','מפת התחושות','לפני ואחרי'];
+  return '<nav aria-label="ניווט בין שלבי המשחק">' + stages.map((label, i) => {
+    const step = i + 1;
+    const current = step === state.step;
+    const attrs = current ? 'aria-current="step" class="current"' : step <= state.unlocked ? 'class="done"' : '';
+    return '<button type="button" data-step="'+step+'" '+attrs+' '+(step > state.unlocked ? 'disabled' : '')+'>'+label+'</button>';
+  }).join('') + '</nav>';
+}
+app.addEventListener('click', event => {
+  const link = event.target.closest('button[data-step]');
+  if (!link) return;
+  const step = Number(link.dataset.step);
+  if (step !== state.step && step <= state.unlocked) go(step);
+});
 const button=(id,label)=>'<button class="primary" id="'+id+'">'+label+' ←</button>';
 function portrait(){return '<img class="portrait" src="assets/noa.webp" alt="נועה יושבת בכורסה ומדברת עם הצוות">';}
 function intro(){
@@ -105,8 +120,9 @@ function scale(){
  bind('check',()=>{if(Number(range.value)===3){go(2)}else document.getElementById('msg').textContent='הקשיבו למספר שנועה בחרה בדיווח שלה.'});
 }
 function interview(){
- app.innerHTML=nav()+'<section class="split"><div class="photo">'+portrait()+'</div><div class="paper"><p class="kicker">שיחה עם נועה</p><h2>מה תרצו לשאול?</h2><p>בחרו שאלה והחליפו תפקידים בקריאה. אפשר לחזור לתשובה שכבר גיליתם.</p><div class="questionList">'+questions.map(([q],i)=>'<button data-q="'+i+'">'+q+'<b>'+(state.asked.includes(i)?'✓':'＋')+'</b></button>').join('')+'</div><blockquote role="status">'+(lastQuestion<0?'״מה תרצו לדעת על התחושה שלי?״':'״'+questions[lastQuestion][1]+'״')+'</blockquote><div id="audioStatus" role="status"></div><small>'+state.asked.length+' מתוך 3 תשובות התגלו</small>'+(state.asked.length===3?button('mapping','למפת הגוף'):'')+'</div></section>';
+ app.innerHTML=nav()+'<section class="split"><div class="photo">'+portrait()+'</div><div class="paper"><p class="kicker">שיחה עם נועה</p><h2>מה תרצו לשאול?</h2><p>בחרו שאלה והחליפו תפקידים בקריאה. אפשר לחזור לתשובה שכבר גיליתם.</p><div class="questionList">'+questions.map(([q],i)=>'<button data-q="'+i+'">'+q+'<b>'+(state.asked.includes(i)?'✓':'＋')+'</b></button>').join('')+'</div><blockquote role="status">'+(lastQuestion<0?'״מה תרצו לדעת על התחושה שלי?״':'״'+questions[lastQuestion][1]+'״')+'</blockquote>'+(lastQuestion>=0?'<button class="link" id="listenAgain">▶ לשמוע שוב את התשובה</button>':'')+'<div id="audioStatus" role="status"></div><small>'+state.asked.length+' מתוך 3 תשובות התגלו</small>'+(state.asked.length===3?button('mapping','למפת הגוף'):'')+'</div></section>';
  document.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>{lastQuestion=Number(b.dataset.q);if(!state.asked.includes(lastQuestion))state.asked.push(lastQuestion);persist();interview();document.querySelector('[data-q="'+lastQuestion+'"]').focus({preventScroll:true});playReply(lastQuestion);});
+ if(lastQuestion>=0)bind('listenAgain',()=>playReply(lastQuestion));
  if(state.asked.length===3)bind('mapping',()=>go(3));
 }
 // Symbols are rendered separately so both can occupy one body region.
@@ -126,7 +142,7 @@ function mapping(){
  app.innerHTML=nav()+'<section class="paper"><h2>מרכיבים את מפת התחושות</h2><p>בכל מפה בחרו תחושה ואז אזור. לחיצה חוזרת מסירה סימון. אפשר להוסיף כאב ולחץ לאותו אזור.</p>'+tabs()+'<div class="workspace"><div class="drawing"><div class="brushes">'+layers.map((s,i)=>'<button data-brush="'+(i+1)+'" aria-pressed="'+(brush===i+1)+'"><i class="'+(i?'ring':'hot')+'">'+(i?'':'ϟ')+'</i>'+s+'</button>').join('')+'</div><div id="figure">'+mapSvg(data,true)+'</div></div><div class="notes"><p class="kicker">מתוך השיחה</p><blockquote>'+(period?'״בבטן התחתונה אני עדיין מרגישה כאב, וגם לחץ.״':'״לפני האפידורל הרגשתי כאב בבטן התחתונה.״')+'</blockquote><h3>סימון לפי שם האזור</h3><div class="zones">'+names.map((n,i)=>'<button data-name="'+i+'">'+n+'<small>'+describe(data[i])+'</small></button>').join('')+'</div>'+legend()+'</div></div><p id="msg" role="status"></p>'+button('checkmap',period?'להשוואת המפות':'למפה שאחרי האפידורל')+'</section>';
  document.querySelectorAll('[data-period]').forEach(b=>b.onclick=()=>{period=Number(b.dataset.period);mapping()});
  document.querySelectorAll('[data-brush]').forEach(b=>b.onclick=()=>{brush=Number(b.dataset.brush);mapping();document.querySelector('[data-brush="'+brush+'"]').focus({preventScroll:true})});
- const paint=(i,attr)=>{data[i]^=brush;persist();mapping();document.querySelector('['+attr+'="'+i+'"]').focus({preventScroll:true});document.getElementById('msg').textContent=names[i]+' · '+describe(data[i]);};
+ const paint=(i,attr)=>{data[i]^=brush;state.unlocked=Math.min(state.unlocked,3);state.share=false;persist();mapping();document.querySelector('['+attr+'="'+i+'"]').focus({preventScroll:true});document.getElementById('msg').textContent=names[i]+' · '+describe(data[i]);};
  document.querySelectorAll('[data-name]').forEach(b=>b.onclick=()=>paint(Number(b.dataset.name),'data-name'));
  document.querySelectorAll('[data-area]').forEach(b=>{b.onclick=()=>paint(Number(b.dataset.area),'data-area');b.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();b.onclick()}}});
  bind('checkmap',()=>{
