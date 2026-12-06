@@ -79,14 +79,18 @@ const fresh=()=>({team:randomId(),step:0,asked:[],answers:[emptyMap(),emptyMap()
 if (!Array.isArray(state.answers)) Object.assign(state,fresh());
 const persist=()=>save(stateKey,state);
 let lastQuestion=-1,period=0,brush=1,comparison=1;
-function go(step){state.step=step;persist();render();sendProgress();window.scrollTo(0,0);app.focus({preventScroll:true});}
+function go(step){replyAudio.pause();state.step=step;persist();render();sendProgress();window.scrollTo(0,0);app.focus({preventScroll:true});}
 function bind(id,fn){document.getElementById(id).onclick=fn;}
-function speak(text){
-  if(!window.speechSynthesis)return;
-  speechSynthesis.cancel();
-  const voice=speechSynthesis.getVoices().find(v=>v.lang.startsWith('he'));
-  if(!voice)return;
-  const u=new SpeechSynthesisUtterance(text);u.voice=voice;u.lang='he-IL';speechSynthesis.speak(u);
+const replyAudio = new Audio();
+replyAudio.preload = 'none';
+function playReply(index) {
+  replyAudio.pause();
+  replyAudio.src = 'assets/audio/noa-' + (index + 1) + '.mp3';
+  replyAudio.play().catch(error => {
+    if (error.name === 'AbortError' || lastQuestion !== index) return;
+    const status = document.getElementById('audioStatus');
+    if (status) status.textContent = 'ההקלטה לא הופעלה. לחצו שוב על השאלה כדי לנסות שנית.';
+  });
 }
 const nav=()=>'<nav aria-label="שלבי המשחק">'+['סרגל הכאב','השיחה עם נועה','מפת התחושות','לפני ואחרי'].map((s,i)=>'<span class="'+(i+1===state.step?'current':i+1<state.step?'done':'')+'">'+s+'</span>').join('')+'</nav>';
 const button=(id,label)=>'<button class="primary" id="'+id+'">'+label+' ←</button>';
@@ -101,8 +105,8 @@ function scale(){
  bind('check',()=>{if(Number(range.value)===3){go(2)}else document.getElementById('msg').textContent='הקשיבו למספר שנועה בחרה בדיווח שלה.'});
 }
 function interview(){
- app.innerHTML=nav()+'<section class="split"><div class="photo">'+portrait()+'</div><div class="paper"><p class="kicker">שיחה עם נועה</p><h2>מה תרצו לשאול?</h2><p>בחרו שאלה והחליפו תפקידים בקריאה. אפשר לחזור לתשובה שכבר גיליתם.</p><div class="questionList">'+questions.map(([q],i)=>'<button data-q="'+i+'">'+q+'<b>'+(state.asked.includes(i)?'✓':'＋')+'</b></button>').join('')+'</div><blockquote role="status">'+(lastQuestion<0?'״מה תרצו לדעת על התחושה שלי?״':'״'+questions[lastQuestion][1]+'״')+'</blockquote><small>'+state.asked.length+' מתוך 3 תשובות התגלו</small>'+(state.asked.length===3?button('mapping','למפת הגוף'):'')+'</div></section>';
- document.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>{lastQuestion=Number(b.dataset.q);if(!state.asked.includes(lastQuestion))state.asked.push(lastQuestion);persist();interview();document.querySelector('[data-q="'+lastQuestion+'"]').focus({preventScroll:true});speak(questions[lastQuestion][1]);});
+ app.innerHTML=nav()+'<section class="split"><div class="photo">'+portrait()+'</div><div class="paper"><p class="kicker">שיחה עם נועה</p><h2>מה תרצו לשאול?</h2><p>בחרו שאלה והחליפו תפקידים בקריאה. אפשר לחזור לתשובה שכבר גיליתם.</p><div class="questionList">'+questions.map(([q],i)=>'<button data-q="'+i+'">'+q+'<b>'+(state.asked.includes(i)?'✓':'＋')+'</b></button>').join('')+'</div><blockquote role="status">'+(lastQuestion<0?'״מה תרצו לדעת על התחושה שלי?״':'״'+questions[lastQuestion][1]+'״')+'</blockquote><div id="audioStatus" role="status"></div><small>'+state.asked.length+' מתוך 3 תשובות התגלו</small>'+(state.asked.length===3?button('mapping','למפת הגוף'):'')+'</div></section>';
+ document.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>{lastQuestion=Number(b.dataset.q);if(!state.asked.includes(lastQuestion))state.asked.push(lastQuestion);persist();interview();document.querySelector('[data-q="'+lastQuestion+'"]').focus({preventScroll:true});playReply(lastQuestion);});
  if(state.asked.length===3)bind('mapping',()=>go(3));
 }
 // Symbols are rendered separately so both can occupy one body region.
